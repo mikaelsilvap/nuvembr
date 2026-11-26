@@ -1,0 +1,255 @@
+
+=== scripts/ingest.py
+OK  raw_billing_contas                93 linhas
+OK  raw_consumo_diario             91396 linhas
+OK  raw_creditos                      80 linhas
+OK  raw_crm_clientes                  90 linhas
+OK  raw_crm_segmento_historico        98 linhas
+OK  raw_faturas                      785 linhas
+OK  raw_tickets                      371 linhas
+
+=== scripts/run_etapa2.py
+OK  10_staging.sql
+OK  20_intermediate.sql
+OK  30_reconciliacao.sql
+
+-- C1. Dedupe removeu exatamente o lote reprocessado.
+-- Esperado: 91.396 − 91.098 = 298 linhas removidas.
+┌──────────────────┐
+│ linhas_removidas │
+│      int64       │
+├──────────────────┤
+│              298 │
+└──────────────────┘
+
+
+-- C2. Grão único no consumo deduplicado. Esperado: 0.
+┌────────────┐
+│ duplicados │
+│   int64    │
+├────────────┤
+│          0 │
+└────────────┘
+
+
+-- C3. Todas as contas têm cliente. Esperado: 87 manual, 6 cnpj, 0 sem_vinculo.
+┌────────────────┬──────────────┐
+│ origem_vinculo │ count_star() │
+│    varchar     │    int64     │
+├────────────────┼──────────────┤
+│ cnpj           │            6 │
+│ manual         │           87 │
+└────────────────┴──────────────┘
+
+
+-- C4. Visões de receita jan–out (R$). Esperado:
+--     medição ingênua ≈ 15.825.258 | medição corrigida ≈ 16.724.847
+--     faturado bruto válido ≈ 16.622.076 | líquido recalculado ≈ 16.516.893
+--     (o líquido do sistema soma 16.542.828; a diferença de ≈ 25.935 é o C9)
+┌─────────────────┬───────────────────┬───────────────────────┬──────────────────┐
+│ medicao_ingenua │ medicao_corrigida │ faturado_bruto_valido │ faturado_liquido │
+│     double      │   decimal(38,0)   │     decimal(38,0)     │  decimal(38,0)   │
+├─────────────────┼───────────────────┼───────────────────────┼──────────────────┤
+│      15825258.0 │          16724847 │              16622076 │         16516893 │
+└─────────────────┴───────────────────┴───────────────────────┴──────────────────┘
+
+
+-- C5. CHECKPOINT PRINCIPAL: gap medido − faturado.
+-- Esperado: ≈ 102.770 no total, zero de jan a mai, 3–4 contas por mês de jun a out.
+┌─────────────┬───────────────┬────────────────┐
+│ competencia │      gap      │ contas_com_gap │
+│   varchar   │ decimal(38,0) │     int64      │
+├─────────────┼───────────────┼────────────────┤
+│ 2026-01     │             0 │              0 │
+│ 2026-02     │             0 │              0 │
+│ 2026-03     │             0 │              0 │
+│ 2026-04     │             0 │              0 │
+│ 2026-05     │             0 │              0 │
+│ 2026-06     │         16246 │              3 │
+│ 2026-07     │         16992 │              4 │
+│ 2026-08     │         20072 │              4 │
+│ 2026-09     │         21613 │              4 │
+│ 2026-10     │         27847 │              4 │
+└─────────────┴───────────────┴────────────────┘
+  10 rows                            3 columns
+
+
+-- C6. O gap é 100% Kubernetes? Esperado: razao = 1.000 em todas as linhas,
+--     contas B-00005, B-00013, B-00059, B-00092.
+┌──────────┬─────────────┬─────────────────────┬───────────────┬────────┐
+│ conta_id │ competencia │ gap_medido_faturado │  receita_k8s  │ razao  │
+│ varchar  │   varchar   │    decimal(38,2)    │ decimal(38,2) │ double │
+├──────────┼─────────────┼─────────────────────┼───────────────┼────────┤
+│ B-00005  │ 2026-06     │              852.40 │        852.40 │    1.0 │
+│ B-00005  │ 2026-07     │              963.73 │        963.74 │    1.0 │
+│ B-00005  │ 2026-08     │             1204.22 │       1204.21 │    1.0 │
+│ B-00005  │ 2026-09     │             1350.37 │       1350.37 │    1.0 │
+│ B-00005  │ 2026-10     │             1800.90 │       1800.90 │    1.0 │
+│ B-00013  │ 2026-06     │             9005.69 │       9005.69 │    1.0 │
+│ B-00013  │ 2026-07     │             9472.00 │       9472.00 │    1.0 │
+│ B-00013  │ 2026-08     │            11215.53 │      11215.53 │    1.0 │
+│ B-00013  │ 2026-09     │            11973.05 │      11973.04 │    1.0 │
+│ B-00013  │ 2026-10     │            15872.45 │      15872.45 │    1.0 │
+│ B-00059  │ 2026-06     │             6388.24 │       6388.23 │    1.0 │
+│ B-00059  │ 2026-07     │             6445.43 │       6445.43 │    1.0 │
+│ B-00059  │ 2026-08     │             7371.27 │       7371.27 │    1.0 │
+│ B-00059  │ 2026-09     │             8006.62 │       8006.63 │    1.0 │
+│ B-00059  │ 2026-10     │             9853.34 │       9853.34 │    1.0 │
+│ B-00092  │ 2026-07     │              111.31 │        111.31 │    1.0 │
+│ B-00092  │ 2026-08     │              280.74 │        280.74 │    1.0 │
+│ B-00092  │ 2026-09     │              283.18 │        283.18 │    1.0 │
+│ B-00092  │ 2026-10     │              320.56 │        320.56 │    1.0 │
+└──────────┴─────────────┴─────────────────────┴───────────────┴────────┘
+  19 rows                                                     5 columns
+
+
+-- C7. Por que 1024 e não 1000? Com 1000, surgem dezenas de contas com
+--     gap negativo pequeno em jul–out. Esperado: n_1000 ≈ 50/mês; n_1024 = 3–4.
+┌─────────────┬────────┬────────┐
+│ competencia │ n_1000 │ n_1024 │
+│   varchar   │ int64  │ int64  │
+├─────────────┼────────┼────────┤
+│ 2026-01     │      0 │      0 │
+│ 2026-02     │      0 │      0 │
+│ 2026-03     │      0 │      0 │
+│ 2026-04     │      0 │      0 │
+│ 2026-05     │      0 │      0 │
+│ 2026-06     │      3 │      3 │
+│ 2026-07     │     50 │      4 │
+│ 2026-08     │     52 │      4 │
+│ 2026-09     │     51 │      4 │
+│ 2026-10     │     50 │      4 │
+└─────────────┴────────┴────────┘
+  10 rows             3 columns
+
+
+-- C8. Créditos: tabela de créditos x crédito aplicado na fatura.
+-- Esperado: 1 diferença (B-00082 jan: crédito 80,84 > bruto 73,49, limitado ao bruto).
+┌──────────┬─────────────┬─────────────────────┬────────────────────┬────────────────┐
+│ conta_id │ competencia │ creditos_concedidos │ creditos_aplicados │ faturado_bruto │
+│ varchar  │   varchar   │    decimal(38,2)    │   decimal(14,2)    │ decimal(14,2)  │
+├──────────┼─────────────┼─────────────────────┼────────────────────┼────────────────┤
+│ B-00082  │ 2026-01     │               80.84 │              73.49 │          73.49 │
+└──────────┴─────────────┴─────────────────────┴────────────────────┴────────────────┘
+
+
+-- C9. Líquido divergente. Esperado: 11 faturas, ago/2026, ≈ R$ 25.934,58 cobrados a mais.
+┌─────────┬────────────────┐
+│ faturas │ cobrado_a_mais │
+│  int64  │ decimal(38,2)  │
+├─────────┼────────────────┤
+│      11 │       25934.58 │
+└─────────┴────────────────┘
+
+
+-- C10. SLA sem evidência. Esperado: 14 créditos, ≈ R$ 35.698,31.
+┌──────────────┬───────────────┐
+│ count_star() │  sum(valor)   │
+│    int64     │ decimal(38,2) │
+├──────────────┼───────────────┤
+│           14 │      35698.31 │
+└──────────────┴───────────────┘
+
+
+-- C11. Fuso dos tickets corrigido. Esperado: 0 resolvidos antes de abrir.
+┌──────────────┐
+│ count_star() │
+│    int64     │
+├──────────────┤
+│            0 │
+└──────────────┘
+
+
+=== scripts/run_etapa3.py
+OK  50_dimensoes.sql
+OK  60_fatos.sql
+OK  70_marts.sql
+
+-- C12. Toda linha de fato encontrou o segmento vigente (SCD2 sem buraco).
+-- Esperado: 0 em todas as colunas.
+ consumo_sem_sk  fatura_sem_sk  credito_sem_sk  ticket_sem_sk
+              0              0               0              0
+
+-- C13. Os fatos preservam as linhas da etapa 2 (o join com o SCD2 não duplica).
+-- Esperado: 91.098 | 785 | 80 | 371.
+ consumo  faturas  creditos  tickets
+   91098      785        80      371
+
+-- C14. Os marts somam o mesmo que a reconciliação.
+-- Esperado: 16.724.847 em todas as colunas de receita, gap ≈ 102.770.
+      kpis  segmento_produto    coortes      gap
+16724847.0        16724847.0 16724847.0 102771.0
+
+-- C15. A mudança de segmento muda mesmo a alocação da receita.
+-- Esperado: C0009 aparece como Mid até mar/abr e Enterprise a partir de abr.
+competencia   segmento  receita
+    2026-03        Mid  19200.0
+    2026-04 Enterprise  31674.0
+    2026-04        Mid   2233.0
+    2026-05 Enterprise  37749.0
+
+-- C16. Visão para a diretoria (conferir com o relatório executivo).
+--      Compare crescimento_mom (cru) com crescimento_mom_diario.
+competencia   receita  receita_dia  crescimento_mom  crescimento_mom_diario  base_2025  novas_2026  contas_ativas  contas_novas  contas_churn  creditos_pct_bruto
+    2026-01 1248497.0      40274.0              NaN                     NaN  1245239.0      3258.0             67             0             0              0.0049
+    2026-02 1200876.0      42888.0          -0.0381                  0.0649  1173575.0     27301.0             70             3             0              0.0075
+    2026-03 1511320.0      48752.0           0.2585                  0.1367  1428350.0     82970.0             73             3             1              0.0072
+    2026-04 1389700.0      46323.0          -0.0805                 -0.0498  1288343.0    101357.0             76             4             0              0.0043
+    2026-05 1545721.0      49862.0           0.1123                  0.0764  1411849.0    133872.0             78             2             3              0.0027
+    2026-06 1624245.0      54142.0           0.0508                  0.0858  1478183.0    146062.0             77             2             0              0.0012
+    2026-07 1666224.0      53749.0           0.0258                 -0.0072  1494350.0    171874.0             82             5             1              0.0062
+    2026-08 1935592.0      62438.0           0.1617                  0.1617  1673299.0    262293.0             88             7             3              0.0114
+    2026-09 2057537.0      68585.0           0.0630                  0.0984  1744739.0    312798.0             85             0             1              0.0068
+    2026-10 2545136.0      82101.0           0.2370                  0.1971  2150863.0    394273.0             84             0             0              0.0084
+
+-- C16b. Tickets abertos antes da criação da conta. Esperado: 48.
+ tickets_antes_da_conta
+                     48
+
+-- C17. NRR trimestral por segmento (receita diária).
+competencia comp_base   segmento  contas_base  contas_retidas    nrr
+    2026-04   2026-01 Enterprise           10               9 0.9899
+    2026-04   2026-01        Mid           23              23 1.2778
+    2026-04   2026-01        SMB           34              34 1.3001
+    2026-05   2026-02 Enterprise           10               9 1.0082
+    2026-05   2026-02        Mid           26              26 1.2969
+    2026-05   2026-02        SMB           34              34 1.3269
+    2026-06   2026-03 Enterprise           10               9 1.0296
+    2026-06   2026-03        Mid           27              25 1.1403
+    2026-06   2026-03        SMB           36              35 1.2030
+    2026-07   2026-04 Enterprise           11              11 1.1390
+    2026-07   2026-04        Mid           28              26 1.0881
+    2026-07   2026-04        SMB           37              36 1.3005
+    2026-08   2026-05 Enterprise           12              12 1.2251
+    2026-08   2026-05        Mid           28              25 1.0610
+    2026-08   2026-05        SMB           38              37 1.3783
+    2026-09   2026-06 Enterprise           12              12 1.2112
+    2026-09   2026-06        Mid           26              23 1.0657
+    2026-09   2026-06        SMB           39              38 1.3632
+    2026-10   2026-07 Enterprise           13              13 1.4998
+    2026-10   2026-07        Mid           30              27 1.4835
+    2026-10   2026-07        SMB           39              37 1.4452
+
+-- C18. Churn: contas que pararam de consumir.
+conta_id cliente_id          razao_social   segmento ultimo_dia_uso ultima_comp  receita_mensal_antes_saida
+ B-00064      C0062     Boreal Midia Ltda Enterprise     2026-03-20     2026-03                   107875.77
+ B-00025      C0025    Estrela Games Ltda        Mid     2026-05-02     2026-05                    14928.06
+ B-00022      C0022     Boreal Midia Ltda        SMB     2026-05-17     2026-05                     5414.50
+ B-00057      C0055       Onda Games Ltda        Mid     2026-05-28     2026-05                    16141.70
+ B-00031      C0031 Kappa Tecnologia Ltda        Mid     2026-07-29     2026-07                    17120.79
+ B-00020      C0020       Tera Saude Ltda        Mid     2026-08-09     2026-08                    20761.72
+ B-00039      C0039       Solar Agro Ltda        Mid     2026-08-14     2026-08                    11190.59
+ B-00036      C0036   Prisma Fintech Ltda        SMB     2026-08-28     2026-08                     1887.82
+ B-00046      C0045    Estrela Games Ltda        SMB     2026-09-22     2026-09                     6582.87
+
+OK  90_export.sql -> ['dim_cliente.parquet', 'dim_competencia.parquet', 'dim_conta.parquet', 'dim_data.parquet', 'dim_produto.parquet', 'dim_segmento.parquet', 'fct_consumo_diario.parquet', 'fct_credito.parquet', 'fct_fatura.parquet', 'fct_reconciliacao.parquet', 'fct_ticket.parquet', 'mart_churn.parquet', 'mart_kpis_mensal.parquet', 'mart_nrr_trimestral.parquet', 'mart_receita_segmento_produto.parquet', 'mart_vazamento.parquet']
+
+=== Verificações invariantes (esperado: 0 em todas)
+OK    C2  sem duplicados no grão do consumo: 0
+OK    C3  toda conta tem cliente: 0
+OK    C11 nenhum ticket resolvido antes de abrir: 0
+OK    C12 todo fato encontrou a versão do cliente (SCD2): 0
+OK    C13 o join com o SCD2 não duplicou consumo: 0
+OK    C14 marts somam igual à reconciliação (diferença em R$): 0
+
+Tudo certo. Pode clicar em Atualizar no Power BI.

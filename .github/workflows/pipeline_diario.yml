@@ -1,0 +1,28 @@
+# Automação (tarefa 5): roda o pipeline todo dia e falha se alguma verificação quebrar.
+# Em produção, os CSVs viriam das fontes (billing, CRM, medição, suporte) e os Parquets
+# iriam para um storage em nuvem lido pelo Power BI Service.
+name: pipeline-diario
+on:
+  schedule:
+    - cron: "0 9 * * *"   # 06:00 em Brasília (UTC−3)
+  workflow_dispatch: {}
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Ingestão, transformação, checkpoints e exportação
+        run: python scripts/run_all.py | tee reports/pipeline_completo.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parquets-powerbi
+          path: export/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relatorio-checkpoints
+          path: reports/pipeline_completo.txt
